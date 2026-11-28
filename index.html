@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>음악 영수증 메이커 v4</title>
+<style>
+:root{--bd:#ccc}
+body{margin:0;background:#e9e9e9;font-family:system-ui,"Malgun Gothic",sans-serif;color:#222}
+.wrap{max-width:640px;margin:0 auto;padding:14px}
+h2{margin:6px 0 10px}
+section{background:#fff;border-radius:10px;padding:12px;margin:10px 0;box-shadow:0 1px 4px #0002}
+section h3{margin:0 0 8px;font-size:15px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0;align-items:center}
+button,select,input,textarea{font-size:14px;padding:7px 10px;border:1px solid var(--bd);border-radius:6px;background:#fff}
+button{background:#222;color:#fff;border-color:#222;cursor:pointer}button.s{background:#fff;color:#222}
+textarea{width:100%;box-sizing:border-box;height:110px}
+.hint{font-size:12px;color:#666;margin:4px 0}
+#log{font-size:12px;color:#444;white-space:pre-wrap}
+table{width:100%;border-collapse:collapse;font-size:13px}td{padding:2px}
+td input{width:100%;box-sizing:border-box;padding:5px}
+td.q input{width:64px;text-align:right}td.n{width:24px;color:#888}
+#receipt{background:#fff;margin:16px auto;padding:22px 18px;width:320px;box-sizing:content-box;font-family:"Courier New","Malgun Gothic","Noto Sans KR",monospace;font-size:13px;line-height:1.55;box-shadow:0 2px 10px #0003}
+#receipt.w58{width:220px;font-size:11px}
+.l{display:flex;justify-content:space-between;gap:8px}.l .t{flex:1;word-break:break-all}
+.c{text-align:center}.b{font-weight:bold}.big{font-size:1.35em}.g{color:#666;font-size:.9em;padding-left:10px}.sp{height:8px}
+.hr{border-top:1px dashed #000;margin:8px 0}
+@media print{body{background:#fff}.wrap>*:not(#out){display:none}#out{display:block}#receipt{box-shadow:none;margin:0}}
+</style></head><body><div class="wrap" id="app">
+<h2>🧾 음악 영수증 메이커</h2>
+
+<section><h3>1. 목록 가져오기</h3>
+<div class="row"><button onclick="document.getElementById('data').click()">데이터 파일 불러오기 (여러 개 가능)</button>
+<button class="s" onclick="document.getElementById('img').click()">스크린샷 읽기(보조)</button><button class="s" onclick="document.getElementById('bk').click()">ArchiveTune 백업(.backup) 열기</button></div>
+<input id="bk" type="file" hidden onchange="doBackup(this.files[0]);this.value=''">
+<input id="data" type="file" accept=".csv,.tsv,.txt,.json,text/csv,application/json" multiple hidden onchange="doData(this.files);this.value=''">
+<input id="img" type="file" accept="image/*" multiple hidden onchange="doOcr(this.files)">
+<div class="row"><select id="dmode" onchange="setMode()" disabled><option value="plays">수량: 재생 횟수</option><option value="min">수량: 청취 시간(분)</option></select>
+<label class="hint">짧은 재생 제외 <select id="minsec" onchange="setMode()"><option value="0">없음</option><option value="30" selected>30초 미만</option><option value="60">60초 미만</option></select></label></div>
+<div class="hint">지원: Apple Music 개인정보 CSV, Spotify 확장 기록 JSON, Last.fm CSV, YouTube 시청기록 JSON, ArchiveTune 등 앱 내보내기 CSV·JSON, 또는 곡명·가수·재생수 열이 있는 아무 CSV. 열 이름은 자동으로 찾아요. 파일은 이 기기 안에서만 읽어요.</div>
+
+<textarea id="paste" placeholder="직접 붙여넣기. 한 줄에 하나: 곡명 - 가수 (재생수)"></textarea>
+<div class="row"><button class="s" onclick="addPaste()">붙여넣은 목록 추가</button></div>
+<div id="log"></div></section>
+
+<section><h3>2. 목록 확인·수정</h3>
+<div class="row"><button class="s" onclick="addRow()">행 추가</button><button class="s" onclick="sortItems()">수량순 정렬</button>
+<button class="s" onclick="if(confirm('목록을 모두 지울까요?')){items=[];save();renderTable()}">전체 삭제</button>
+<button class="s" onclick="exportJson()">목록 저장(JSON)</button></div>
+<table id="tbl"></table></section>
+
+<section><h3>3. 영수증 설정</h3>
+<div class="row"><input id="nm" size="10" placeholder="이름" oninput="render()"><input id="ttl" size="18" placeholder="제목 (예: REPLAY 2026)" oninput="render()"></div>
+<div class="row"><select id="unit" onchange="render()"><option value="회">수량 단위: 회</option><option value="분">수량 단위: 분</option><option value="">단위 없음</option></select>
+<select id="top" onchange="render()"><option value="0">전체</option><option value="5">상위 5</option><option value="10" selected>상위 10</option><option value="20">상위 20</option></select>
+<select id="style" onchange="render()"><option value="cafe">카페 영수증 스타일</option><option value="plain">심플 스타일</option></select>
+<select id="w" onchange="render()"><option value="">80mm</option><option value="w58">58mm</option></select></div></section>
+
+<section id="out"><h3>4. 영수증</h3>
+<div class="row"><button onclick="png()">PNG 저장</button><button class="s" onclick="window.print()">인쇄</button></div>
+<div id="receipt"></div></section>
+</div>
+<script>
+var KEY='music_receipt_state_v1';
+var items=[];
+var $=function(i){return document.getElementById(i)};
+function log(t){$('log').textContent=t}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({items:items,nm:$('nm').value,ttl:$('ttl').value,unit:$('unit').value,top:$('top').value,style:$('style').value,w:$('w').value}))}catch(e){}}
+function load(){try{var s=JSON.parse(localStorage.getItem(KEY)||'null');if(s){items=s.items||[];['nm','ttl','unit','top','style','w'].forEach(function(k){if(s[k]!=null)$(k).value=s[k]})}}catch(e){}}
+function pad(n){return String(n).padStart(2,'0')}
+function fmt(n){return Number(n).toLocaleString('en-US')}
+function addItem(t,a,q){t=(t||'').trim();if(!t)return;items.push({title:t,artist:(a||'').trim(),q:q==null||isNaN(q)?1:q})}
+
+/* ---------- 표 ---------- */
+function renderTable(){
+ var h='<tr><td></td><td>제목</td><td>가수/부제</td><td>수량</td><td></td></tr>';
+ items.forEach(function(it,i){h+='<tr><td class="n">'+(i+1)+'</td><td><input value="'+esc(it.title)+'" onchange="items['+i+'].title=this.value;chg()"></td><td><input value="'+esc(it.artist)+'" onchange="items['+i+'].artist=this.value;chg()"></td><td class="q"><input type="number" value="'+it.q+'" onchange="items['+i+'].q=parseFloat(this.value)||0;chg()"></td><td><button class="s" onclick="items.splice('+i+',1);chg();renderTable()">×</button></td></tr>'});
+ $('tbl').innerHTML=h}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}
+function chg(){save();render()}
+function addRow(){items.push({title:'',artist:'',q:1});renderTable();save()}
+function sortItems(){items.sort(function(a,b){return b.q-a.q});renderTable();chg()}
+
+/* ---------- 텍스트 파싱 ---------- */
+function parseLine(l){
+ l=l.trim();if(!l)return null;l=l.replace(/^\s*\d+\s*[.)\]:]\s*/,'');
+ var q=null,m=l.match(/[(\[]\s*(\d[\d,]*)\s*(회|분|plays?|min)?\s*[)\]]\s*$/i);
+ if(m){q=parseInt(m[1].replace(/,/g,''),10);l=l.slice(0,m.index).trim()}
+ var t=l,a='',sp=l.split(/\s+[-–—|]\s+|\t/);
+ if(sp.length>=2){t=sp[0].trim();a=sp.slice(1).join(' - ').trim()}
+ return{title:t,artist:a,q:q}}
+function addPaste(){
+ var n=0;$('paste').value.split('\n').forEach(function(l){var r=parseLine(l);if(r&&r.title){addItem(r.title,r.artist,r.q);n++}});
+ $('paste').value='';renderTable();chg();log(n+'개 추가했어요.')}
+
+/* ---------- 데이터 파일 ---------- */
+var DELIM=',';
+function parseCsvX(txt){var rows=[],row=[],f='',q=false;for(var i=0;i<txt.length;i++){var c=txt[i];if(q){if(c==='"'){if(txt[i+1]==='"'){f+='"';i++}else q=false}else f+=c}else if(c==='"')q=true;else if(c===DELIM){row.push(f);f=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&txt[i+1]==='\n')i++;row.push(f);f='';if(row.length>1||row[0]!=='')rows.push(row);row=[]}else f+=c}if(f!==''||row.length){row.push(f);rows.push(row)}return rows}
+function pick(o,keys){for(var i=0;i<keys.length;i++){var k=keys[i];if(o[k]!=null&&o[k]!=='')return o[k]}return null}
+function normRecs(recs){var out=[];recs.forEach(function(o){
+ if(!o||typeof o!=='object')return;var lo={};Object.keys(o).forEach(function(k){lo[k.toLowerCase().trim()]=o[k]});
+ var title,artist;
+ if(Array.isArray(lo.subtitles)&&typeof lo.title==='string'&&/^(Watched|시청)/i.test(lo.title)){title=lo.title.replace(/^(Watched|시청)\s*/i,'');artist=(lo.subtitles[0]&&lo.subtitles[0].name)||''}
+ else{title=pick(lo,['master_metadata_track_name','track name','trackname','song name','songname','track','title','name','곡','곡명','제목','track description']);
+  artist=pick(lo,['master_metadata_album_artist_name','artist name','artistname','artist','artists','가수','아티스트'])}
+ if(title==null)return;title=String(title);artist=artist==null?'':String(artist);
+ if(!artist&&/\s+-\s+/.test(title)){var p=title.split(/\s+-\s+/);artist=p[0];title=p.slice(1).join(' - ')}
+ var plays=pick(lo,['play count','playcount','plays','count','재생수','재생 횟수','재생횟수','수량','scrobbles']);
+ var ms=pick(lo,['ms_played','play duration milliseconds','playduration','duration_ms','play duration','msplayed']);
+ out.push({title:title.trim(),artist:artist.trim(),plays:plays!=null?(parseInt(String(plays).replace(/,/g,''),10)||1):1,ms:ms!=null?(parseFloat(ms)||0):0,hasPlays:plays!=null,hasMs:ms!=null})});return out}
+function aggregate(recs,minMs){var m={};recs.forEach(function(r){if(r.hasMs&&minMs&&r.ms<minMs&&!r.hasPlays)return;var k=r.title.toLowerCase()+'||'+r.artist.toLowerCase();if(!m[k])m[k]={title:r.title,artist:r.artist,plays:0,ms:0};m[k].plays+=r.plays;m[k].ms+=r.ms});return Object.keys(m).map(function(k){return m[k]})}
+function parseData(txt){txt=txt.replace(/^\uFEFF/,'');var t=txt.trim(),recs=[];if(!t)return[];
+ if(t[0]==='['||t[0]==='{'){var d=JSON.parse(t);if(!Array.isArray(d)){var arr=null;Object.keys(d).forEach(function(k){if(Array.isArray(d[k])&&!arr)arr=d[k]});d=arr||[d]}
+  if(d.length&&Array.isArray(d[0]))d=d.map(function(r){return{title:r[0],artist:r[1],plays:r[2]}});recs=normRecs(d)}
+ else{var fl=t.split('\n')[0];DELIM=fl.split('\t').length>fl.split(',').length?'\t':',';var rows=parseCsvX(t);if(rows.length<1)return[];var hd=rows[0];
+  var hasH=hd.some(function(x){return /track|song|title|artist|name|곡|제목|가수|play|count|재생/i.test(x)});var objs=[];
+  if(hasH){for(var i=1;i<rows.length;i++){var o={};hd.forEach(function(x,j){o[x]=rows[i][j]});objs.push(o)}}else{rows.forEach(function(r){objs.push({title:r[0],artist:r[1],plays:r[2]})})}
+  recs=normRecs(objs)}
+ return recs}
+var RAW=[];
+function setMode(){var m=$('dmode').value;items=aggregate(RAW,parseInt($('minsec').value,10)*1000||0).map(function(a){var useMin=m==='min'&&a.ms>0;return{title:a.title,artist:a.artist,q:useMin?Math.max(1,Math.round(a.ms/60000)):a.plays}});
+ if($('unit'))$('unit').value=(m==='min'?'분':'회');sortItems();renderTable();render()}
+function doData(files){if(!files||!files.length)return;var n=0,tot=0,errs=[];
+ Array.prototype.forEach.call(files,function(f){var r=new FileReader();r.onload=function(){try{var rec=parseData(String(r.result));RAW=RAW.concat(rec);tot+=rec.length}catch(e){errs.push(f.name+': '+e.message)}n++;if(n===files.length){var hasMs=RAW.some(function(x){return x.hasMs});$('dmode').disabled=!hasMs;setMode();log(files.length+'개 파일에서 '+tot+'줄을 읽었어요. 곡 '+items.length+'개로 합쳤어요.'+(errs.length?'\n읽지 못한 파일: '+errs.join('; '):'')+(tot===0?'\n곡명 열을 못 찾았어요. 열 이름이 title/artist/track/곡명 중 하나인지 확인해 주세요.':''))}};r.readAsText(f)})}
+function clearRaw(){RAW=[]}
+function exportJson(){var a=document.createElement("a");a.download="music-list.json";a.href=URL.createObjectURL(new Blob([JSON.stringify(items,null,1)],{type:"application/json"}));a.click()}
+
+function loadScript(src){return new Promise(function(res,rej){var s=document.createElement('script');s.src=src;s.onload=res;s.onerror=function(){rej(new Error('불러오지 못했어요: '+src+' (인터넷 확인)'))};document.head.appendChild(s)})}
+async function doBackup(file){
+ if(!file)return;
+ try{
+  log('도구 준비 중...');
+  await loadScript('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');
+  await loadScript('https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/sql-wasm.js');
+  var SQL=await initSqlJs({locateFile:function(f){return 'https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/'+f}});
+  var buf=await file.arrayBuffer(),bytes=null,names=[];
+  try{var zip=await JSZip.loadAsync(buf);names=Object.keys(zip.files);
+   var dbn=names.filter(function(n){return /\.db$/i.test(n)&&!/-(wal|shm)$/i.test(n)});
+   var pick1=dbn.filter(function(n){return /song/i.test(n)})[0]||dbn[0];
+   if(!pick1)throw new Error('백업 안에서 .db 파일을 못 찾았어요. 안의 파일: '+names.join(', '));
+   bytes=await zip.files[pick1].async('uint8array')}
+  catch(ez){if(/\.db/.test(ez.message))throw ez;bytes=new Uint8Array(buf)}
+  var db=new SQL.Database(bytes);
+  var tbls=db.exec("SELECT name FROM sqlite_master WHERE type='table'");
+  var tn=tbls.length?tbls[0].values.map(function(r){return r[0]}):[];
+  if(tn.indexOf('event')<0||tn.indexOf('song')<0){log('예상한 표(event, song)가 없어요.\n있는 표: '+tn.join(', ')+'\n이 목록을 캡처해서 보내 주세요.');return}
+  var minMs=(parseInt($('minsec').value,10)||0)*1000;
+  var q="SELECT s.title AS title,"+
+   "(SELECT GROUP_CONCAT(a.name,', ') FROM song_artist_map m JOIN artist a ON a.id=m.artistId WHERE m.songId=s.id) AS artist,"+
+   "COUNT(e.id) AS plays, SUM(e.playTime) AS ms FROM event e JOIN song s ON s.id=e.songId "+
+   (minMs?"WHERE e.playTime>="+minMs+" ":"")+"GROUP BY s.id ORDER BY plays DESC";
+  var r;try{r=db.exec(q)}catch(eq){
+   var cols={};['event','song','artist','song_artist_map'].forEach(function(t){if(tn.indexOf(t)>=0){var c=db.exec('PRAGMA table_info('+t+')');cols[t]=c.length?c[0].values.map(function(x){return x[1]}).join(','):''}});
+   log('조회 방식이 맞지 않아요: '+eq.message+'\n열 목록: '+JSON.stringify(cols)+'\n이 글을 캡처해서 보내 주세요.');return}
+  var rows=r.length?r[0].values:[];
+  RAW=rows.map(function(v){return{title:String(v[0]||''),artist:String(v[1]||''),plays:Number(v[2])||1,ms:Number(v[3])||0,hasPlays:true,hasMs:true}}).filter(function(x){return x.title});
+  $('dmode').disabled=false;setMode();
+  log('백업에서 감상 기록 '+RAW.length+'곡을 읽었어요. (재생 기록이 있는 곡만)');
+  db.close()}
+ catch(e){log('읽지 못했어요: '+e.message)}}
+/* ---------- OCR ---------- */
+var tessLoaded=null;
+function loadTess(){if(tessLoaded)return tessLoaded;tessLoaded=new Promise(function(res,rej){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=res;s.onerror=function(){rej(new Error('OCR 엔진을 불러오지 못했어요(인터넷 확인).'))};document.head.appendChild(s)});return tessLoaded}
+function prep(file){return new Promise(function(res){var im=new Image();im.onload=function(){var sc=Math.min(2,2000/im.width);if(sc<1)sc=1;var c=document.createElement('canvas');c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);var x=c.getContext('2d');x.drawImage(im,0,0,c.width,c.height);
+ var d=x.getImageData(0,0,c.width,c.height),p=d.data,sum=0,n=0;for(var i=0;i<p.length;i+=16){sum+=p[i]*.3+p[i+1]*.59+p[i+2]*.11;n++}
+ var dark=sum/n<110;for(var j=0;j<p.length;j+=4){var g=p[j]*.3+p[j+1]*.59+p[j+2]*.11;if(dark)g=255-g;g=g>150?255:(g<90?0:g);p[j]=p[j+1]=p[j+2]=g}x.putImageData(d,0,0);c.toBlob(function(b){res(b)})};im.src=URL.createObjectURL(file)})}
+async function doOcr(files){
+ if(!files||!files.length)return;
+ try{log('OCR 엔진 준비 중...');await loadTess();var w=await Tesseract.createWorker('kor+eng');var total=0;
+  for(var i=0;i<files.length;i++){log('사진 '+(i+1)+'/'+files.length+' 읽는 중...');var b=await prep(files[i]);var r=await w.recognize(b);total+=ocrToItems(r.data.text)}
+  await w.terminate();renderTable();chg();log('사진 '+files.length+'장에서 '+total+'개를 읽었어요. 표에서 틀린 글자를 고쳐 주세요.')}
+ catch(e){log('읽기에 실패했어요: '+e.message+'\n직접 붙여넣기로도 만들 수 있어요.')}
+ $('img').value=''}
+function ocrToItems(text){
+ var lines=text.split('\n').map(function(s){return s.replace(/[|_]/g,' ').trim()}).filter(function(s){return s.length>0});
+ var cur=null,n=0,pendRank=false,seen={};
+ function push(){if(cur&&cur.title){var k=cur.title+'|'+cur.artist;if(!seen[k]){seen[k]=1;items.push(cur);n++}}cur=null}
+ lines.forEach(function(l){
+  var q=l.match(/^(\d[\d,]*)\s*(분|회|plays?|min)$/i);
+  if(q){if(cur)cur.q=parseInt(q[1].replace(/,/g,''),10);return}
+  var rk=l.match(/^(\d{1,3})\s*[.)]?\s*(.*)$/);
+  if(rk&&rk[1]&&parseInt(rk[1],10)<=300&&!/^\d+\s*(분|회)/.test(l)){push();if(rk[2]){cur={title:rk[2].trim(),artist:'',q:1};pendRank=false}else{cur=null;pendRank=true}return}
+  if(pendRank){cur={title:l,artist:'',q:1};pendRank=false;return}
+  if(cur&&!cur.artist&&l.length>1)cur.artist=l;});
+ push();return n}
+
+/* ---------- 영수증 ---------- */
+function hash(s){var h=7;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h}
+function digits(seed,n){var h=seed||1,o='';while(o.length<n){h=(h*1103515245+12345)>>>0;o+=String(h%10)}return o}
+function drawBarcode(x,px,y,w,h,seed){x.fillStyle='#000';var h2=seed,cx=px,end=px+w;while(cx<end){h2=(h2*1103515245+12345)>>>0;var bw=1+(h2>>>8)%3,gap=1+(h2>>>12)%3;x.fillRect(cx,y,bw,h);cx+=bw+gap}}
+function build(){
+ var list=items.filter(function(i){return i.title}).slice().sort(function(a,b){return b.q-a.q});
+ var top=parseInt($('top').value,10);if(top>0)list=list.slice(0,top);
+ var u=$('unit').value,d=new Date(),nm=$('nm').value||'Listener',ttl=$('ttl').value||'MY MUSIC';
+ var ds=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes());
+ var total=list.reduce(function(a,b){return a+b.q},0),seed=hash(nm+ttl+list.length+total),cafe=$('style').value==='cafe',L=[];
+ var hr=function(){L.push({k:'hr'})},sp=function(){L.push({k:'sp'})};
+ L.push({k:'c',t:'MUSIC RECEIPT',b:1,big:1});L.push({k:'c',t:ttl});sp();
+ if(cafe){L.push({k:'lr',t:'[매장] '+nm+' 뮤직스토어',r:''});L.push({k:'lr',t:ds,r:'POS 01'});sp();hr();L.push({k:'c',t:nm+' (A-'+(1+seed%99)+')',b:1,big:1});hr()}
+ else{L.push({k:'lr',t:'CUSTOMER: '+nm,r:''});L.push({k:'lr',t:'DATE: '+ds,r:''});hr()}
+ L.push({k:'lr',t:'NO. ITEM',r:'QTY'+(u?'('+u+')':''),b:1});sp();
+ list.forEach(function(it,i){L.push({k:'lr',t:pad(i+1)+'. '+it.title,r:fmt(it.q)});if(it.artist)L.push({k:'g',t:it.artist})});
+ sp();hr();
+ L.push({k:'lr',t:'ITEM COUNT',r:String(list.length)});
+ L.push({k:'lr',t:'TOTAL',r:fmt(total)+u,b:1,big:1});hr();
+ if(cafe){L.push({k:'lr',t:'주문번호',r:digits(seed,12)});sp();L.push({k:'t',t:'■ 오늘의 취향 리워드'});if(list[0])L.push({k:'t',t:'*가장 많이 들은: '+list[0].title});L.push({k:'t',t:'*총 '+list.length+'개, '+fmt(total)+u});sp();hr();L.push({k:'bar',seed:seed});L.push({k:'c',t:'*'+digits(seed+1,16)+'*'});sp();hr()}
+ L.push({k:'c',t:'THANK YOU FOR LISTENING!',b:1});return L}
+function render(){
+ save();var L=build(),r=$('receipt');r.className=$('w').value;r.innerHTML='';
+ L.forEach(function(l){var e=document.createElement('div');
+  if(l.k==='hr')e.className='hr';else if(l.k==='sp')e.className='sp';
+  else if(l.k==='bar'){var c=document.createElement('canvas');c.width=300;c.height=54;c.style.width='100%';drawBarcode(c.getContext('2d'),0,0,300,54,l.seed);r.appendChild(c);return}
+  else if(l.k==='lr'){e.className='l'+(l.b?' b':'')+(l.big?' big':'');e.innerHTML='<span class="t"></span><span></span>';e.children[0].textContent=l.t;e.children[1].textContent=l.r}
+  else{e.className=(l.k==='c'?'c':l.k==='g'?'g':'')+(l.b?' b':'')+(l.big?' big':'');e.textContent=l.t}
+  r.appendChild(e)})}
+function png(){
+ var L=build(),w58=$('w').value==='w58',W=w58?440:640,s=w58?21:25,lh=s*1.55,P=28,F='"Courier New","Malgun Gothic","Noto Sans KR",monospace';
+ var hs=L.map(function(l){return l.k==='hr'?s*.7:l.k==='sp'?s*.5:l.k==='bar'?90:(l.big?lh*1.3:lh)});
+ var H=Math.ceil(hs.reduce(function(a,b){return a+b},0)+P*2),c=document.createElement('canvas');c.width=W;c.height=H;var x=c.getContext('2d');
+ x.fillStyle='#fff';x.fillRect(0,0,W,H);x.textBaseline='top';var y=P;
+ L.forEach(function(l,i){var hh=hs[i];
+  if(l.k==='hr'){x.strokeStyle='#000';x.setLineDash([6,5]);x.beginPath();x.moveTo(P,y+hh/2);x.lineTo(W-P,y+hh/2);x.stroke();x.setLineDash([])}
+  else if(l.k==='bar'){drawBarcode(x,P+40,y+4,W-P*2-80,80,l.seed)}
+  else if(l.k!=='sp'){var fs=l.big?s*1.3:s;x.font=(l.b?'bold ':'')+fs+'px '+F;x.fillStyle=l.k==='g'?'#666':'#000';
+   var tr=function(t,mw){while(x.measureText(t).width>mw&&t.length>1)t=t.slice(0,-1);return t};
+   if(l.k==='c'){x.textAlign='center';x.fillText(tr(l.t,W-P*2),W/2,y)}
+   else if(l.k==='lr'){x.textAlign='right';var rw=l.r?x.measureText(l.r).width+16:0;x.fillText(l.r,W-P,y);x.textAlign='left';x.fillText(tr(l.t,W-P*2-rw),P,y)}
+   else{x.textAlign='left';var ind=l.k==='g'?20:0;x.fillText(tr(l.t,W-P*2-ind),P+ind,y)}}
+  y+=hh});
+ var a=document.createElement('a');a.download='music-receipt.png';a.href=c.toDataURL('image/png');a.click()}
+load();if(!$('nm').value)$('nm').value='Chung';if(!$('ttl').value)$('ttl').value='MY MUSIC';
+if(!items.length){items=[{title:'예시 곡 1',artist:'가수 A',q:12},{title:'예시 곡 2',artist:'가수 B',q:7},{title:'예시 곡 3',artist:'가수 C',q:3}]}
+renderTable();render();
+</script></body></html>
