@@ -83,7 +83,7 @@ function parseLine(l){
  l=l.trim();if(!l)return null;l=l.replace(/^\s*\d+\s*[.)\]:]\s*/,'');
  var q=null,m=l.match(/[(\[]\s*(\d[\d,]*)\s*(회|분|plays?|streams?|min)?\s*[)\]]\s*$/i);
  if(m){q=parseInt(m[1].replace(/,/g,''),10);l=l.slice(0,m.index).trim()}
- else{m=l.match(/^(.+?)\s+(\d[\d,]*)\s*(streams?|plays?)\s*$/i);if(m){q=parseInt(m[2].replace(/,/g,''),10);l=m[1].trim()}}
+ else{m=l.match(/^(.+?)\s+(\d[\d,]*)\s*(streams?|plays?)\s*$/i);if(m){q=parseInt(m[2].replace(/,/g,''),10);l=m[1].trim().replace(/\s*[-–—|]\s*$/,'')}}
  var t=l,a='',sp=l.split(/\s+[-–—|]\s+|\t/);
  if(sp.length>=2){t=sp[0].trim();a=sp.slice(1).join(' - ').trim()}
  return{title:t,artist:a,q:q}}
