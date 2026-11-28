@@ -81,8 +81,9 @@ function sortItems(){items.sort(function(a,b){return b.q-a.q});renderTable();chg
 /* ---------- 텍스트 파싱 ---------- */
 function parseLine(l){
  l=l.trim();if(!l)return null;l=l.replace(/^\s*\d+\s*[.)\]:]\s*/,'');
- var q=null,m=l.match(/[(\[]\s*(\d[\d,]*)\s*(회|분|plays?|min)?\s*[)\]]\s*$/i);
+ var q=null,m=l.match(/[(\[]\s*(\d[\d,]*)\s*(회|분|plays?|streams?|min)?\s*[)\]]\s*$/i);
  if(m){q=parseInt(m[1].replace(/,/g,''),10);l=l.slice(0,m.index).trim()}
+ else{m=l.match(/^(.+?)\s+(\d[\d,]*)\s*(streams?|plays?)\s*$/i);if(m){q=parseInt(m[2].replace(/,/g,''),10);l=m[1].trim()}}
  var t=l,a='',sp=l.split(/\s+[-–—|]\s+|\t/);
  if(sp.length>=2){t=sp[0].trim();a=sp.slice(1).join(' - ').trim()}
  return{title:t,artist:a,q:q}}
@@ -171,14 +172,27 @@ async function doOcr(files){
 function ocrToItems(text){
  var lines=text.split('\n').map(function(s){return s.replace(/[|_]/g,' ').trim()}).filter(function(s){return s.length>0});
  var cur=null,n=0,pendRank=false,seen={};
- function push(){if(cur&&cur.title){var k=cur.title+'|'+cur.artist;if(!seen[k]){seen[k]=1;items.push(cur);n++}}cur=null}
- lines.forEach(function(l){
-  var q=l.match(/^(\d[\d,]*)\s*(분|회|plays?|min)$/i);
-  if(q){if(cur)cur.q=parseInt(q[1].replace(/,/g,''),10);return}
+ function push(){if(cur&&cur.title){var k=cur.title+'|'+cur.artist;if(!seen[k]){seen[k]=1;delete cur.hasQ;items.push(cur);n++}}cur=null}
+ function noise(l){
+  if(/^(your top artists|this month|top artists|your most streamed|top tracks|top songs|artist|share|learn more|days left)$/i.test(l))return true;
+  if(/^we do our best/i.test(l))return true;
+  if(/^[a-z]{1,2}$/i.test(l))return true;
+  if(/^(streams?|plays?)$/i.test(l))return true;
+  if(/^\W{0,8}\d{1,2}:\d{2}/.test(l))return true;
+  return false}
+ lines.forEach(function(l,idx){
+  if(noise(l))return;
+  var q=l.match(/^(\d[\d,]*)\s*(분|회|plays?|streams?|min)$/i);
+  if(q){if(cur){cur.q=parseInt(q[1].replace(/,/g,''),10);cur.hasQ=true}return}
   var rk=l.match(/^(\d{1,3})\s*[.)]?\s*(.*)$/);
-  if(rk&&rk[1]&&parseInt(rk[1],10)<=300&&!/^\d+\s*(분|회)/.test(l)){push();if(rk[2]){cur={title:rk[2].trim(),artist:'',q:1};pendRank=false}else{cur=null;pendRank=true}return}
+  if(rk&&rk[1]&&parseInt(rk[1],10)<=300&&!/^\d+\s*(분|회|plays?|streams?|min)/i.test(l)){push();
+   var rest=rk[2].trim().replace(/^[A-Za-z]{1,2}\s+(?=\S)/,''),nx=lines[idx+1]||'';
+   if(!rest){cur=null;pendRank=true}
+   else if(/^[A-Za-z]{1,2}$/.test(rest)&&nx&&!noise(nx)&&!/^\d+/i.test(nx)){cur=null;pendRank=true}
+   else{cur={title:rest,artist:'',q:1};pendRank=false}
+   return}
   if(pendRank){cur={title:l,artist:'',q:1};pendRank=false;return}
-  if(cur&&!cur.artist&&l.length>1)cur.artist=l;});
+  if(cur&&!cur.artist&&!cur.hasQ&&l.length>1)cur.artist=l;});
  push();return n}
 
 /* ---------- 영수증 ---------- */
