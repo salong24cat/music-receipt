@@ -204,18 +204,35 @@ async function geminiCall(key,model,inline){
  var out='';for(var i=0;i<parts.length;i++)if(parts[i]&&parts[i].text)out+=parts[i].text;
  return parseGeminiJson(out)}
 function normSong(t,a){return String(t==null?'':t).trim().toLowerCase()+'||'+String(a==null?'':a).trim().toLowerCase()}
+var GK_TITLE=['title','곡명','곡','노래','노래제목','제목','track','trackname','song','songname','name','item'],
+ GK_ARTIST=['artist','가수','아티스트','아티스트명','artistname','singer','아티스트_이름'],
+ GK_COUNT=['count','재생횟수','재생수','재생수량','plays','playcount','play_count','streams','stream','횟수','수량','시간','청취시간','분','minutes','mins'],
+ GK_UNIT=['unit','단위'];
+function nk(s){return String(s==null?'':s).toLowerCase().replace(/[\s_\-]/g,'')}
+function pickN(lo,keys){for(var i=0;i<keys.length;i++){var v=lo[nk(keys[i])];if(v!=null&&String(v).trim()!==''&&!/^null$/i.test(String(v).trim()))return v}return null}
+function parseCount(raw,unitRaw){
+ if(raw==null)return{q:1,u:null};
+ var s=String(raw).trim();if(!s||/^null$/i.test(s))return{q:1,u:null};
+ var u=null;
+ if(String(unitRaw||'')==='분'||/분|min/i.test(s))u='분';
+ else if(String(unitRaw||'')==='회'||/회|stream|play/i.test(s))u='회';
+ var m=s.replace(/,/g,'').match(/\d+(?:\.\d+)?/),q=m?parseFloat(m[0]):1;
+ if(isNaN(q)||q<0)q=1;
+ return{q:q,u:u}}
 function addGeminiItems(list){
  var out={n:0,min:0};
  (Array.isArray(list)?list:[]).forEach(function(r){
   if(!r||typeof r!=='object')return;
-  var t=r.title==null?'':String(r.title).trim();if(!t)return;
-  var a=r.artist==null?'':String(r.artist).trim();if(/^null$/i.test(a))a='';
-  var raw=r.count,q=1;
-  if(raw!=null&&String(raw).trim()!==''&&!/^null$/i.test(String(raw).trim())){q=parseFloat(String(raw).replace(/[,\s]/g,'').replace(/[^\d.]/g,''));if(isNaN(q)||q<0)q=1}
+  var lo={};Object.keys(r).forEach(function(k){lo[nk(k)]=r[k]});
+  var t=pickN(lo,GK_TITLE),a=pickN(lo,GK_ARTIST);
+  t=t==null?'':String(t).trim();a=a==null?'':String(a).trim();
+  if(!t&&a){t=a;a=''}  /* 화면이 가수 목록이라 곡명이 비면 가수를 항목명으로 */
+  if(!t)return;
+  var pc=parseCount(pickN(lo,GK_COUNT),pickN(lo,GK_UNIT));
   var k=normSong(t,a),dup=false;
   for(var i=0;i<items.length;i++){if(items[i]&&items[i].title&&normSong(items[i].title,items[i].artist)===k){dup=true;break}}
   if(dup)return;
-  items.push({title:t,artist:a,q:q});out.n++;if(r.unit==='분')out.min++});
+  items.push({title:t,artist:a,q:pc.q});out.n++;if(pc.u==='분')out.min++});
  return out}
 
 async function doOcr(files){
@@ -249,6 +266,7 @@ async function doOcr(files){
  else if(key)msg='Gemini 호출에 실패해 예비 OCR로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
  else msg='예비 OCR로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
  msg+=' 표에서 틀린 글자를 고쳐 주세요.';
+ if(key&&gemShots&&!got)msg+='\n읽어 온 내용을 목록으로 만들지 못했어요. 다른 스크린샷으로 해 보거나 직접 붙여넣기로도 만들 수 있어요.';
  if(gemErr)msg+='\n(Gemini: '+gemErr+')';
  if(minGot&&minGot===got&&$('unit')){$('unit').value='분';msg+='\n감상 시간(분) 단위로 읽혀서 수량 단위를 분으로 맞췄어요.'}
  else if(minGot)msg+='\n일부 곡은 분 단위로 읽혔어요. 표에서 수량을 확인해 주세요.';
