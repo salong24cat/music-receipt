@@ -365,8 +365,8 @@ function png(){
  var a=document.createElement('a');a.download='music-receipt.png';a.href=c.toDataURL('image/png');a.click()}
 /* ---------- Apple Music 플레이리스트 링크 ---------- */
 var AM_PROXIES=[
- {name:'allorigins',type:'html',url:function(u){return 'https://api.allorigins.win/raw?url='+encodeURIComponent(u)}},
  {name:'r.jina.ai',type:'md',url:function(u){return 'https://r.jina.ai/'+u}},
+ {name:'allorigins',type:'html',url:function(u){return 'https://api.allorigins.win/raw?url='+encodeURIComponent(u)}},
  {name:'codetabs',type:'html',url:function(u){return 'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)}}
 ];
 function amGet(url,ms){
