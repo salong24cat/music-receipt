@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>음악 영수증 메이커 v4</title>
+<title>음악 영수증 메이커 v5</title>
 <style>
 :root{--bd:#ccc}
 body{margin:0;background:#e9e9e9;font-family:system-ui,"Malgun Gothic",sans-serif;color:#222}
@@ -28,10 +28,12 @@ td.q input{width:64px;text-align:right}td.n{width:24px;color:#888}
 
 <section><h3>1. 목록 가져오기</h3>
 <div class="row"><button onclick="document.getElementById('data').click()">데이터 파일 불러오기 (여러 개 가능)</button>
-<button class="s" onclick="document.getElementById('img').click()">스크린샷 읽기(보조)</button><button class="s" onclick="document.getElementById('bk').click()">ArchiveTune 백업(.backup) 열기</button></div>
+<button class="s" onclick="document.getElementById('img').click()">스크린샷 읽기</button><button class="s" onclick="document.getElementById('bk').click()">ArchiveTune 백업(.backup) 열기</button></div>
 <input id="bk" type="file" hidden onchange="doBackup(this.files[0]);this.value=''">
 <input id="data" type="file" accept=".csv,.tsv,.txt,.json,text/csv,application/json" multiple hidden onchange="doData(this.files);this.value=''">
 <input id="img" type="file" accept="image/*" multiple hidden onchange="doOcr(this.files)">
+<div class="row" style="margin-top:8px"><input id="gkey" type="password" size="30" placeholder="Gemini API 키 (선택)" autocomplete="off" spellcheck="false" autocapitalize="off"></div>
+<div class="hint">키는 aistudio.google.com 에서 무료로 받을 수 있어요. 사진은 구글 서버로 보내져요.</div>
 <div class="row"><select id="dmode" onchange="setMode()" disabled><option value="plays">수량: 재생 횟수</option><option value="min">수량: 청취 시간(분)</option></select>
 <label class="hint">짧은 재생 제외 <select id="minsec" onchange="setMode()"><option value="0">없음</option><option value="30" selected>30초 미만</option><option value="60">60초 미만</option></select></label></div>
 <div class="hint">지원: Apple Music 개인정보 CSV, Spotify 확장 기록 JSON, Last.fm CSV, YouTube 시청기록 JSON, ArchiveTune 등 앱 내보내기 CSV·JSON, 또는 곡명·가수·재생수 열이 있는 아무 CSV. 열 이름은 자동으로 찾아요. 파일은 이 기기 안에서만 읽어요.</div>
@@ -162,13 +164,91 @@ function loadTess(){if(tessLoaded)return tessLoaded;tessLoaded=new Promise(funct
 function prep(file){return new Promise(function(res){var im=new Image();im.onload=function(){var sc=Math.min(2,2000/im.width);if(sc<1)sc=1;var c=document.createElement('canvas');c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);var x=c.getContext('2d');x.drawImage(im,0,0,c.width,c.height);
  var d=x.getImageData(0,0,c.width,c.height),p=d.data,sum=0,n=0;for(var i=0;i<p.length;i+=16){sum+=p[i]*.3+p[i+1]*.59+p[i+2]*.11;n++}
  var dark=sum/n<110;for(var j=0;j<p.length;j+=4){var g=p[j]*.3+p[j+1]*.59+p[j+2]*.11;if(dark)g=255-g;g=g>150?255:(g<90?0:g);p[j]=p[j+1]=p[j+2]=g}x.putImageData(d,0,0);c.toBlob(function(b){res(b)})};im.src=URL.createObjectURL(file)})}
+/* ---------- Gemini API (사진 읽기 주 방식) ---------- */
+var GKEY='music_receipt_gemini_key_v1';
+var GEMINI_MODELS=['gemini-3.5-flash-lite','gemini-3.8-flash','gemini-2.5-flash'];
+var GEMINI_PROMPT='음악 앱 화면 캡처야. 보이는 곡을 위에서부터 순서대로 뽑아 줘. 곡명, 가수, 재생 횟수나 감상 시간(없으면 null).';
+function gemKey(){var e=$('gkey');return e?String(e.value||'').trim():''}
+function fileToInline(file){
+ return new Promise(function(res,rej){var r=new FileReader();
+  r.onload=function(){var s=String(r.result||''),i=s.indexOf(',');if(i<0){rej(new Error('사진을 읽지 못했어요: '+file.name));return}
+   var mt=(s.slice(5,i).split(';')[0]||'').trim();res({mime_type:mt||file.type||'image/jpeg',data:s.slice(i+1)})};
+  r.onerror=function(){rej(new Error('사진을 읽지 못했어요: '+file.name))};
+  r.readAsDataURL(file)})}
+function asList(v){
+ if(Array.isArray(v))return v;
+ if(v&&typeof v==='object'){var ks=Object.keys(v);for(var i=0;i<ks.length;i++)if(Array.isArray(v[ks[i]]))return v[ks[i]]}
+ return null}
+function parseGeminiJson(t){
+ t=String(t||'').trim();if(!t)throw new Error('응답이 비어 있어요');
+ t=t.replace(/^```[a-zA-Z]*\s*/,'').replace(/```\s*$/,'').trim();
+ var v=null;try{v=JSON.parse(t)}catch(e){}
+ if(v==null){var a=t.indexOf('['),b=t.lastIndexOf(']');if(a>=0&&b>a){try{v=JSON.parse(t.slice(a,b+1))}catch(e){}}}
+ if(v==null)throw new Error('곡 목록(JSON) 형식이 아니에요');
+ var list=asList(v);if(!list)throw new Error('곡 목록 배열을 못 찾았어요');
+ return list}
+async function geminiCall(key,model,inline){
+ var url='https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent?key='+encodeURIComponent(key);
+ var body={contents:[{parts:[{text:GEMINI_PROMPT},{inline_data:{mime_type:inline.mime_type,data:inline.data}}]}],generationConfig:{response_mime_type:'application/json',temperature:0}};
+ if(typeof fetch!=='function')throw new Error('이 브라우저에서는 Gemini를 부를 수 없어요');
+ var ctl=typeof AbortController!=='undefined'?new AbortController():null;
+ var tm=ctl?setTimeout(function(){try{ctl.abort()}catch(e){}},90000):null;
+ var res=null,txt='';
+ try{res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctl?ctl.signal:null});txt=await res.text()}
+ catch(e){throw new Error(model+': '+(e&&e.name==='AbortError'?'시간이 너무 오래 걸려요':((e&&e.message)||'요청에 실패했어요')))}
+ finally{if(tm)clearTimeout(tm)}
+ if(!res||!res.ok){var d='';try{var ej=JSON.parse(txt);d=(ej.error&&(ej.error.status||ej.error.message))||''}catch(e){}
+  throw new Error(model+': HTTP '+(res?res.status:'?')+(d?' '+d:''))}
+ var j;try{j=JSON.parse(txt)}catch(e){throw new Error(model+': 응답을 해석하지 못했어요')}
+ var parts=((j.candidates||[])[0]||{}).content;parts=parts&&parts.parts?parts.parts:[];
+ var out='';for(var i=0;i<parts.length;i++)if(parts[i]&&parts[i].text)out+=parts[i].text;
+ return parseGeminiJson(out)}
+function normSong(t,a){return String(t==null?'':t).trim().toLowerCase()+'||'+String(a==null?'':a).trim().toLowerCase()}
+function addGeminiItems(list){
+ var out={n:0,min:0};
+ (Array.isArray(list)?list:[]).forEach(function(r){
+  if(!r||typeof r!=='object')return;
+  var t=r.title==null?'':String(r.title).trim();if(!t)return;
+  var a=r.artist==null?'':String(r.artist).trim();if(/^null$/i.test(a))a='';
+  var raw=r.count,q=1;
+  if(raw!=null&&String(raw).trim()!==''&&!/^null$/i.test(String(raw).trim())){q=parseFloat(String(raw).replace(/[,\s]/g,'').replace(/[^\d.]/g,''));if(isNaN(q)||q<0)q=1}
+  var k=normSong(t,a),dup=false;
+  for(var i=0;i<items.length;i++){if(items[i]&&items[i].title&&normSong(items[i].title,items[i].artist)===k){dup=true;break}}
+  if(dup)return;
+  items.push({title:t,artist:a,q:q});out.n++;if(r.unit==='분')out.min++});
+ return out}
+
 async function doOcr(files){
  if(!files||!files.length)return;
- try{log('OCR 엔진 준비 중...');await loadTess();var w=await Tesseract.createWorker('kor+eng');var total=0;
-  for(var i=0;i<files.length;i++){log('사진 '+(i+1)+'/'+files.length+' 읽는 중...');var b=await prep(files[i]);var r=await w.recognize(b);total+=ocrToItems(r.data.text)}
-  await w.terminate();renderTable();chg();log('사진 '+files.length+'장에서 '+total+'개를 읽었어요. 표에서 틀린 글자를 고쳐 주세요.')}
- catch(e){log('읽기에 실패했어요: '+e.message+'\n직접 붙여넣기로도 만들 수 있어요.')}
- $('img').value=''}
+ var list=Array.prototype.slice.call(files),key=gemKey();
+ var gemShots=0,got=0,minGot=0,left=[],gemErr='';
+ if(key){
+  for(var i=0;i<list.length;i++){
+   log('사진 '+(i+1)+'/'+list.length+' 읽는 중... (Gemini '+GEMINI_MODELS[0]+')');
+   var inline=null,parsed=null,errs=[];
+   try{inline=await fileToInline(list[i])}catch(e){errs.push(e.message)}
+   if(inline){for(var m=0;m<GEMINI_MODELS.length;m++){
+    try{parsed=await geminiCall(key,GEMINI_MODELS[m],inline);break}
+    catch(e){errs.push(e.message)}}}
+   if(!Array.isArray(parsed)){gemErr=errs.length?errs[errs.length-1].slice(0,180):'응답이 비어 있어요';left=list.slice(i);break}
+   var r=addGeminiItems(parsed);gemShots++;got+=r.n;minGot+=r.min;renderTable()
+  }
+ }else{left=list}
+ if(left.length){
+  var head=(gemShots?'Gemini로 '+gemShots+'장만 읽었어요. 남은 '+left.length+'장은 예비 OCR로 읽어요.':'예비 OCR 준비 중...')+(gemErr?'\n(Gemini: '+gemErr+')':'');
+  try{log(head);await loadTess();var w=await Tesseract.createWorker('kor+eng');
+   for(var j=0;j<left.length;j++){log('사진 '+(j+1)+'/'+left.length+' 읽는 중... (예비 OCR)');var b=await prep(left[j]);var rr=await w.recognize(b);got+=ocrToItems(rr.data.text)}
+   await w.terminate()}
+  catch(e){log('읽기에 실패했어요: '+e.message+'\n직접 붙여넣기로도 만들 수 있어요.');$('img').value='';return}
+ }
+ var msg;
+ if(key&&gemShots&&!left.length)msg='Gemini로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
+ else if(key&&gemShots)msg='Gemini로 '+(list.length-left.length)+'장, 예비 OCR로 '+left.length+'장 읽어 모두 '+got+'개를 담았어요.';
+ else msg='예비 OCR로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
+ msg+=' 표에서 틀린 글자를 고쳐 주세요.';
+ if(minGot&&minGot===got&&$('unit')){$('unit').value='분';msg+='\n감상 시간(분) 단위로 읽혀서 수량 단위를 분으로 맞췄어요.'}
+ else if(minGot)msg+='\n일부 곡은 분 단위로 읽혔어요. 표에서 수량을 확인해 주세요.';
+ renderTable();chg();log(msg);$('img').value=''}
 function ocrToItems(text){
  var WR='0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ',reWord=new RegExp('['+WR+']'),reNotWord=new RegExp('[^'+WR+']','g'),reLead=new RegExp('^[^'+WR+']+'),reTail=new RegExp('[^'+WR+']+$');
  var lines=text.split('\n').map(function(s){return s.replace(/[|_]/g,' ').trim()}).filter(function(s){return s.length>0});
@@ -254,7 +334,9 @@ function png(){
    else{x.textAlign='left';var ind=l.k==='g'?20:0;x.fillText(tr(l.t,W-P*2-ind),P+ind,y)}}
   y+=hh});
  var a=document.createElement('a');a.download='music-receipt.png';a.href=c.toDataURL('image/png');a.click()}
-load();if(!$('nm').value)$('nm').value='Chung';if(!$('ttl').value)$('ttl').value='MY MUSIC';
+load();try{var gk=localStorage.getItem(GKEY);if(gk!=null&&$('gkey'))$('gkey').value=gk}catch(e){}
+if($('gkey'))$('gkey').addEventListener('input',function(){try{localStorage.setItem(GKEY,this.value)}catch(e){}});
+if(!$('nm').value)$('nm').value='Chung';if(!$('ttl').value)$('ttl').value='MY MUSIC';
 if(!items.length){items=[{title:'예시 곡 1',artist:'가수 A',q:12},{title:'예시 곡 2',artist:'가수 B',q:7},{title:'예시 곡 3',artist:'가수 C',q:3}]}
 renderTable();render();
 </script></body></html>
