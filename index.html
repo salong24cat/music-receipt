@@ -521,7 +521,7 @@ function amSlugTitle(u){
 var amBusy=false;
 async function doAppleMusic(){
  if(amBusy)return;
- var raw=$('amurl').value,link=plUrl(raw),tid=tidalUUID(link),sp=spotifyId(link),yl=ytListId(link),u=amPlaylistUrl(link);
+ var raw=$('amurl').value,link=plUrl(raw)||String(raw||'').trim(),tid=tidalUUID(link),sp=spotifyId(link),yl=ytListId(link),u=amPlaylistUrl(link);
  if(tid){amBusy=true;try{await doTidal(tid)}finally{amBusy=false}return}
  if(sp){amBusy=true;try{await doSpotify(sp)}finally{amBusy=false}return}
  if(yl&&(!u||!/music\.apple\.com/i.test(u))){amBusy=true;try{await doYouTube(yl)}finally{amBusy=false}return}
