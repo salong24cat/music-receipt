@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>우리 냉장고</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Malgun Gothic",sans-serif;background:#0f1923;color:#e8f0f7;padding:12px}
+h2{margin:4px 0 10px;font-size:18px}
+.wrap{max-width:720px;margin:0 auto}
+.card{background:#17242f;border-radius:12px;padding:12px;margin:10px 0;box-shadow:0 2px 8px #0006}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+input,select,button{font-size:15px;padding:8px 10px;border:1px solid #345;border-radius:8px;background:#0e1a24;color:#e8f0f7}
+button{background:#2e6e4e;border:none;cursor:pointer;font-weight:600}
+button.b{background:#8a3a3a}
+button.g{background:#34506b}
+.hint{font-size:12px;color:#8fa8bd}
+#msg{font-size:13px;color:#ffd27a;min-height:18px;white-space:pre-wrap}
+.item{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#101c26;border:1px solid #223647;border-radius:10px;padding:10px;margin:6px 0}
+.item .nm{flex:1}
+.item .nm b{font-size:15px}
+.item .sub{font-size:12px;color:#9db3c7}
+.bad{color:#ff9c9c}.soon{color:#ffd27a}
+video,#photo{width:100%;max-width:340px;border-radius:10px;background:#000}
+canvas{display:none}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:4px 6px;border-bottom:1px solid #223647;text-align:left}
+.hdr{display:flex;justify-content:space-between;align-items:baseline}
+#sync{font-size:12px;color:#8fa8bd;margin-top:2px}
+</style></head><body><div class="wrap">
+<h2>🧊 우리 냉장고 <span class="hint" id="who"></span></h2>
+<div id="msg"></div>
+<div id="sync"></div>
+
+<div class="card" id="loginBox">
+ <div class="row"><input id="uname" placeholder="이름 (예: 아빠, 누나, 첫째)"><button onclick="signIn()">들어가기</button></div>
+ <div class="hint">첫 방문은 그 이름으로 새 계정이 만들어져요. 같은 이름으로 다시 들어오면 같은 계정이에요. 이 기기의 앱은 비밀번호 없이 이름으로만 구분해요(가족용).</div>
+</div>
+
+<div class="card" id="addBox" style="display:none">
+ <div class="row"><button onclick="openCam()">📷 바코드/사진 촬영</button>
+ <input id="nm" placeholder="물건 이름" size="12"><input id="qt" type="number" value="1" min="1" size="4">
+ <input id="exp" type="date"><button onclick="add()">넣기</button></div>
+ <div id="camBox" style="display:none">
+  <video id="v" playsinline></video>
+  <div class="row"><button class="g" id="scanBtn" onclick="startScan()">바코드 스캔 시작</button><button onclick="snap()">사진 촬영 → AI 인식</button><button class="b" onclick="closeCam()">닫기</button><button class="g" onclick="aiKeyForm()">AI 키 설정</button></div>
+  <div id="camMsg" class="hint"></div>
+ </div>
+ <div id="aiBox" style="display:none"><img id="photo"><div class="row" id="aiMsg"></div></div>
+ <div class="hint">바코드는 국내 상품 DB에서 이름을 찾아 채워요. 사진 인식은 AI가 추정해요(정확하지 않을 수 있어요).</div>
+</div>
+
+<div class="card" id="listBox" style="display:none">
+ <div class="hdr"><h3 style="margin:0">냉장고 안 <span class="hint" id="cnt"></span></h3>
+ <input id="q" placeholder="검색" size="10" oninput="renderList()"></div>
+ <div id="list"></div>
+</div>
+
+<div class="card" id="logBox" style="display:none">
+ <h3 style="margin:0 0 6px">기록</h3>
+ <table id="log"></table>
+</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script>
+/* ---------- 설정 (기본값은 성훈 님 ditta-chat 프로젝트 / Realtime Database) ---------- */
+var CFG={
+ apiKey:"AIzaSyAlIiuv1i_quONSitcwNW0ZnaEK6ygW6W4", // Firebase 웹 API 키(공개용)
+ projectId:"ditta-chat", // 프로젝트 ID
+ databaseURL:"https://ditta-chat-default-rtdb.asia-southeast1.firebasedatabase.app", // 실시간 DB 주소
+ appId:"", // (선택)
+ storageBucket:"", // (선택)
+ namerKey:"", // (선택) 사진 인식용 Gemini API 키. 비우면 직접 입력만 써요.
+ model:"gemini-3.5-flash-lite"
+};
+function msg(t){$('msg').textContent=t}
+function $(i){return document.getElementById(i)}
+var db=null,user=null,ref=null,items=[],logs=[];
+function saveCfg(){try{localStorage.setItem('fridge_cfg',JSON.stringify(CFG))}catch(e){}}
+function loadCfg(){try{var c=JSON.parse(localStorage.getItem('fridge_cfg')||'null');if(c)Object.keys(c).forEach(function(k){if(c[k])CFG[k]=c[k]})}catch(e){}}
+loadCfg();
+function cfgReady(){return CFG.apiKey&&CFG.projectId&&CFG.databaseURL}
+if(!cfgReady()){
+ msg('처음 설정이 필요해요. 아래 버튼으로 Firebase 키를 넣어 주세요.');
+ var b=document.createElement('button');b.textContent='Firebase 설정 입력';b.onclick=cfgForm;document.getElementById('loginBox').prepend(b)}
+function cfgForm(){
+ var k=prompt('Firebase apiKey',CFG.apiKey);if(!k)return;CFG.apiKey=k.trim();
+ var p=prompt('projectId',CFG.projectId);if(!p)return;CFG.projectId=p.trim();
+ var u=prompt('databaseURL (Realtime Database 주소)',CFG.databaseURL);if(!u)return;CFG.databaseURL=u.trim();
+ var a=prompt('appId (없으면 빈 칸)',CFG.appId);CFG.appId=(a||'').trim();
+ saveCfg();location.reload()}
+function initDb(){
+ try{
+  firebase.initializeApp({apiKey:CFG.apiKey,projectId:CFG.projectId,databaseURL:CFG.databaseURL,appId:CFG.appId,storageBucket:CFG.storageBucket});
+  db=firebase.database();
+  ref=db.ref('fridge/main');
+  $('sync').textContent='공유 냉장고: '+CFG.projectId;
+ }catch(e){msg('Firebase 연결 설정 오류: '+e.message)}
+ $('loginBox').style.display='block'}
+if(cfgReady())initDb();
+
+function signIn(){
+ var n=$('uname').value.trim();if(!n){msg('이름을 넣어 주세요.');return}
+ try{localStorage.setItem('fridge_user',n)}catch(e){}
+ user=n;$('who').textContent='· '+n+' 접속 중';
+ $('loginBox').style.display='none';$('addBox').style.display='block';$('listBox').style.display='block';$('logBox').style.display='block';
+ if(!ref){msg('저장소가 연결되지 않았어요. 새로고침해 주세요.');return}
+ ref.on('value',function(s){
+  var d=s.val()||{};items=d.items||[];logs=(d.logs||[]).slice(0,80);
+  if(!Array.isArray(items))items=Object.keys(items).sort(function(a,b){return a-b}).map(function(k){return items[k]});
+  if(!Array.isArray(logs))logs=Object.keys(logs).sort(function(a,b){return a-b}).map(function(k){return logs[k]});
+  renderList();renderLog();$('cnt').textContent='('+items.length+'개)';
+  $('sync').textContent='공유 냉장고: '+CFG.projectId+' · 실시간 연결됨'},function(err){msg('동기화 오류: '+err.message+' (저장은 계속 시도돼요)')})}
+function addLog(kind,name,q){
+ logs.unshift({u:user,k:kind,n:name,q:q,t:Date.now()});logs=logs.slice(0,80)}
+function add(){
+ var n=$('nm').value.trim();if(!n){msg('물건 이름을 넣어 주세요.');return}
+ var q=Math.max(1,parseInt($('qt').value,10)||1),e=$('exp').value||'';
+ items.unshift({n:n,q:q,e:e,t:Date.now(),by:user});
+ addLog('추가',n,q);commit('넣었어요: '+n+' '+q+'개')}
+function del(i){
+ var it=items[i];items.splice(i,1);addLog('삭제',it.n,it.q);
+ commit('꺼냈어요: '+it.n)}
+function setQ(i,d){
+ var it=items[i];it.q+=d;if(it.q<=0){del(i);return}
+ addLog(d>0?'수량+':'수량-',it.n,Math.abs(d));commit()}
+function commit(m){
+ if(!ref){msg('저장소가 연결되지 않았어요. 새로고침해 주세요.');return}
+ ref.set({items:items,logs:logs}).then(function(){msg(m||'저장했어요')}).catch(function(e){msg('저장 실패: '+e.message)})}
+function dday(e){
+ if(!e)return '';
+ var d=Math.ceil((new Date(e+'T00:00:00')-new Date())/86400000);
+ return d<0?'기한 지남('+(-d)+'일)':d+'일 남음'}
+function cls(e){
+ if(!e)return '';
+ var d=Math.ceil((new Date(e+'T00:00:00')-new Date())/86400000);
+ return d<0?'bad':(d<=3?'soon':'')}
+function renderList(){
+ var q=$('q').value.trim().toLowerCase();
+ var h='';items.forEach(function(it,i){
+  if(q&&it.n.toLowerCase().indexOf(q)<0)return;
+  var c=cls(it.e);
+  h+='<div class="item"><div class="nm"><b></b><div class="sub"></div></div>'+
+  '<div class="row" style="margin:0"><button class="g" onclick="setQ('+i+',-1)">−</button>'+
+  '<span style="min-width:24px;text-align:center">'+it.q+'</span>'+
+  '<button class="g" onclick="setQ('+i+',1)">+</button>'+
+  '<button class="b" onclick="del('+i+')">삭제</button></div></div>';
+  });
+ $('list').innerHTML=h;
+ var els=$('list').querySelectorAll('.item');
+ var k=0;items.forEach(function(it,i){if(q&&it.n.toLowerCase().indexOf(q)<0)return;
+  var b=els[k].querySelector('b');b.textContent=it.n;
+  var s=els[k].querySelector('.sub');s.textContent=it.by+' · '+(it.e?dday(it.e):'기한 없음');if(cls(it.e))s.className='sub '+cls(it.e);k++})}
+function renderLog(){
+ var h='<tr><th>언제</th><th>누가</th><th>행동</th><th>물건</th></tr>';
+ logs.forEach(function(l){
+  var d=new Date(l.t);var ds=(d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  h+='<tr><td>'+ds+'</td><td>'+esc(l.u)+'</td><td>'+(l.k==='추가'?'🥕 추가':l.k==='삭제'?'🗑 꺼냄':'↕ '+l.k+' '+l.q)+'</td><td>'+esc(l.n)+'</td></tr>'});
+ $('log').innerHTML=h}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+var stream=null,codeReader=null,scanning=false;
+async function openCam(){
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+  $('v').srcObject=stream;$('v').play();$('camBox').style.display='block';$('camMsg').textContent=''}
+ catch(e){msg('카메라를 못 열어요: '+e.message+'\n직접 입력으로 넣어 주세요.')}}
+function closeCam(){stopScan();if(stream){stream.getTracks().forEach(function(t){t.stop()})}stream=null;$('camBox').style.display='none'}
+function stopScan(){if(codeReader){codeReader.reset();codeReader=null}scanning=false;$('scanBtn').textContent='바코드 스캔 시작'}
+function startScan(){
+ if(scanning){stopScan();return}
+ try{codeReader=new ZXing.BrowserMultiFormatReader();
+  codeReader.decodeFromVideoDevice(null,'v',function(r,err){
+   if(r){stopScan();fillByBarcode(r.text)}});scanning=true;$('scanBtn').textContent='스캔 멈추기';$('camMsg').textContent='바코드를 사각형 안에 맞춰 주세요.'}
+  catch(e){$('camMsg').textContent='스캐너를 못 열어요: '+e.message}}
+function fillByBarcode(bc){
+ $('nm').value='';$('camMsg').textContent='바코드 '+bc+' 조회 중...';
+ var u='https://world.openfoodfacts.org/api/v2/product/'+encodeURIComponent(bc)+'.json?fields=product_name';
+ fetch(u).then(function(r){return r.json()}).then(function(j){
+  var n=(j&&j.product&&j.product.product_name)||'';
+  if(n){$('nm').value=n;msg('상품명을 찾았어요: '+n+'. 수량과 기한을 확인하고 넣기를 누르세요.')}
+  else{$('nm').value='';msg('바코드 '+bc+'의 이름을 못 찾았어요. 직접 입력해 주세요.')}
+  }).catch(function(){msg('조회 실패. 직접 입력해 주세요.')})}
+function snap(){
+ var v=$('v');if(!stream){msg('먼저 카메라를 열어 주세요.');return}
+ var c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+ c.getContext('2d').drawImage(v,0,0);
+ var dataUrl=c.toDataURL('image/jpeg',0.8);
+ $('photo').src=dataUrl;$('aiBox').style.display='block';
+ if(!CFG.namerKey){$('aiMsg').innerHTML='<span class="hint">사진 인식은 AI 키 설정이 필요해요(아래 설정 버튼). 지금은 물건 이름을 직접 입력해 주세요.</span>';return}
+ $('aiMsg').innerHTML='<span class="hint">AI 인식 중...</span>';
+ var body={contents:[{parts:[{text:'이 사진 속 냉장고에 넣을 식료품 한 가지의 이름을 한국어로 짧게(예: 우유, 계란, 김치, 사과) 한 단어나 짧은 구로만 답해. 식료품이 아니면 "모름"이라고만 답해.'},{inline_data:{mime_type:'image/jpeg',data:dataUrl.split(',')[1]}}]}]};
+ fetch('https://generativelanguage.googleapis.com/v1beta/models/'+(CFG.model||'gemini-3.5-flash-lite')+':generateContent?key='+encodeURIComponent(CFG.namerKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  .then(function(r){return r.json()}).then(function(j){
+   var t=j&&j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0]&&j.candidates[0].content.parts[0].text;
+   t=(t||'').trim().replace(/[\n\r"'.]/g,'');
+   if(!t||t==='모름'){$('aiMsg').innerHTML='<span class="hint">AI가 못 알아봤어요'+(j&&j.error?' ('+j.error.message+')':'')+'. 직접 입력해 주세요.</span>';return}
+   $('nm').value=t;$('aiMsg').innerHTML='<span class="hint">AI 추정: "'+t.replace(/</g,'&lt;')+'". 맞으면 수량·기한을 넣고 넣기를 누르세요. 틀리면 고쳐 주세요.</span>'})
+  .catch(function(e){$('aiMsg').innerHTML='<span class="hint">AI 인식 실패: '+e.message+'. 직접 입력해 주세요.</span>'})}
+function aiKeyForm(){var k=prompt('사진 인식용 Gemini API 키(Google AI Studio에서 발급). 이 기기에만 저장돼요.');if(!k)return;CFG.namerKey=k.trim();saveCfg();msg('저장했어요.')}
+var saved=null;try{saved=localStorage.getItem('fridge_user')}catch(e){}
+if(saved){$('uname').value=saved}
+</script></body></html>
