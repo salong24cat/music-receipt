@@ -407,11 +407,11 @@ function amJson(src){
 function amMd(src){
  var t=String(src||''),out={title:'',tracks:[]},seen={};
  var h=t.match(/^\s*#\s+(.+)$/m);if(h)out.title=h[1].trim();
- var re=/\[([^\]\n]{1,200})\]\((https?:\/\/music\.apple\.com\/[a-zA-Z-]{2,5}\/song\/[^)\s]+)\)/g,ms=[],m;
+ var re=/\[((?:[^\[\]\n]|\[[^\[\]\n]*\]){1,200})\]\((https?:\/\/music\.apple\.com\/[a-zA-Z-]{2,5}\/song\/[^)\s]+)\)/g,ms=[],m;
  while((m=re.exec(t))!==null)ms.push({start:m.index,end:re.lastIndex,title:m[1].trim()});
  for(var i=0;i<ms.length;i++){
   var seg=t.slice(ms[i].end,i+1<ms.length?ms[i+1].start:Math.min(t.length,ms[i].end+2500));
-  var a=seg.match(/\[([^\]\n]{1,200})\]\((https?:\/\/music\.apple\.com\/[a-zA-Z-]{2,5}\/artist\/[^)\s]+)\)/);
+  var a=seg.match(/\[((?:[^\[\]\n]|\[[^\[\]\n]*\]){1,200})\]\((https?:\/\/music\.apple\.com\/[a-zA-Z-]{2,5}\/artist\/[^)\s]+)\)/);
   var du=seg.match(/(?:^|\s)(\d{1,2}):([0-5]\d)(?:\s|$)/);
   var title=ms[i].title,artist=a?a[1].trim():'';
   if(!title)continue;
@@ -460,7 +460,7 @@ async function doAppleMusic(){
    renderTable();chg();
    var msg='Apple Music에서 '+added+'곡을 가져왔어요.'+(dup?' (이미 있던 '+dup+'곡은 건너뜀)':'');
    msg+='\n플레이리스트: '+(ttl||'(제목 없음)')+' · 전체 '+got.tracks.length+'곡 · 총 '+total+'분';
-   msg+='\n(경로: '+p.name+')';
+   msg+='\n(경로: '+p.name+(errs.length?' / 건너뜀: '+errs.join(', '):'')+')';
    log(msg);amBusy=false;return}
   log('Apple Music 목록을 가져오지 못했어요.\n'+errs.join('\n')+'\n잠시 뒤 다시 해 보거나, 직접 붙여넣기로도 만들 수 있어요.');
  }finally{amBusy=false}}
