@@ -221,16 +221,17 @@ function addGeminiItems(list){
 async function doOcr(files){
  if(!files||!files.length)return;
  var list=Array.prototype.slice.call(files),key=gemKey();
- var gemShots=0,got=0,minGot=0,left=[],gemErr='';
+ var gemShots=0,got=0,minGot=0,left=[],gemErr='',usedModels={};
  if(key){
   for(var i=0;i<list.length;i++){
    log('사진 '+(i+1)+'/'+list.length+' 읽는 중... (Gemini '+GEMINI_MODELS[0]+')');
-   var inline=null,parsed=null,errs=[];
+   var inline=null,parsed=null,errs=[],okModel='';
    try{inline=await fileToInline(list[i])}catch(e){errs.push(e.message)}
    if(inline){for(var m=0;m<GEMINI_MODELS.length;m++){
-    try{parsed=await geminiCall(key,GEMINI_MODELS[m],inline);break}
+    try{parsed=await geminiCall(key,GEMINI_MODELS[m],inline);okModel=GEMINI_MODELS[m];break}
     catch(e){errs.push(e.message)}}}
    if(!Array.isArray(parsed)){gemErr=errs.length?errs[errs.length-1].slice(0,180):'응답이 비어 있어요';left=list.slice(i);break}
+   if(okModel)usedModels[okModel]=(usedModels[okModel]||0)+1;
    var r=addGeminiItems(parsed);gemShots++;got+=r.n;minGot+=r.min;renderTable()
   }
  }else{left=list}
@@ -241,11 +242,14 @@ async function doOcr(files){
    await w.terminate()}
   catch(e){log('읽기에 실패했어요: '+e.message+'\n직접 붙여넣기로도 만들 수 있어요.');$('img').value='';return}
  }
+ var modelNames=Object.keys(usedModels).join(', ');
  var msg;
- if(key&&gemShots&&!left.length)msg='Gemini로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
- else if(key&&gemShots)msg='Gemini로 '+(list.length-left.length)+'장, 예비 OCR로 '+left.length+'장 읽어 모두 '+got+'개를 담았어요.';
+ if(key&&gemShots&&!left.length)msg='Gemini'+(modelNames?'('+modelNames+')':'')+'로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
+ else if(key&&gemShots)msg='Gemini'+(modelNames?'('+modelNames+')':'')+'로 '+(list.length-left.length)+'장, 예비 OCR로 '+left.length+'장 읽어 모두 '+got+'개를 담았어요.';
+ else if(key)msg='Gemini 호출에 실패해 예비 OCR로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
  else msg='예비 OCR로 사진 '+list.length+'장에서 '+got+'개를 읽었어요.';
  msg+=' 표에서 틀린 글자를 고쳐 주세요.';
+ if(gemErr)msg+='\n(Gemini: '+gemErr+')';
  if(minGot&&minGot===got&&$('unit')){$('unit').value='분';msg+='\n감상 시간(분) 단위로 읽혀서 수량 단위를 분으로 맞췄어요.'}
  else if(minGot)msg+='\n일부 곡은 분 단위로 읽혔어요. 표에서 수량을 확인해 주세요.';
  renderTable();chg();log(msg);$('img').value=''}
