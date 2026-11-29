@@ -245,9 +245,14 @@ async function doOcr(files){
    var inline=null,parsed=null,errs=[],okModel='';
    try{inline=await fileToInline(list[i])}catch(e){errs.push(e.message)}
    if(inline){for(var m=0;m<GEMINI_MODELS.length;m++){
-    try{parsed=await geminiCall(key,GEMINI_MODELS[m],inline);okModel=GEMINI_MODELS[m];break}
-    catch(e){errs.push(e.message)}}}
-   if(!Array.isArray(parsed)){gemErr=errs.length?errs[errs.length-1].slice(0,180):'응답이 비어 있어요';left=list.slice(i);break}
+    var hit=false;
+    for(var at=0;at<2;at++){
+     try{parsed=await geminiCall(key,GEMINI_MODELS[m],inline);okModel=GEMINI_MODELS[m];hit=true;break}
+     catch(e){errs.push(e.message);if(!/HTTP (429|5\d\d)|시간이 너무|요청에 실패|Failed to fetch|NetworkError/i.test(e.message))break}
+    }
+    if(hit)break}}
+   if(!Array.isArray(parsed)){var uniq=[];errs.forEach(function(x){if(uniq.indexOf(x)<0)uniq.push(x)});
+    gemErr=(uniq.length?uniq.join(' / '):'응답이 비어 있어요').slice(0,240);left=list.slice(i);break}
    if(okModel)usedModels[okModel]=(usedModels[okModel]||0)+1;
    var r=addGeminiItems(parsed);gemShots++;got+=r.n;minGot+=r.min;renderTable()
   }
