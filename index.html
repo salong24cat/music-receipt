@@ -27,8 +27,8 @@ td.q input{width:64px;text-align:right}td.n{width:24px;color:#888}
 <h2>🧾 음악 영수증 메이커</h2>
 
 <section><h3>1. 목록 가져오기</h3>
-<div class="row"><input id="amurl" type="text" style="flex:1;min-width:200px" placeholder="플레이리스트 링크 (Apple Music · TIDAL)" autocomplete="off" spellcheck="false" autocapitalize="off"><button onclick="doAppleMusic()">플레이리스트 가져오기</button></div>
-<div class="hint">Apple Music(<code>music.apple.com/.../playlist/...</code>) 또는 TIDAL(<code>tidal.com/playlist/...</code>) 링크를 넣으면 곡 목록을 채우고 제목·수량(분)을 맞춰요. TIDAL 공유 문구를 통째로 붙여넣어도 안에서 링크만 골라 읽어요. 공개 프록시 서버를 거쳐 페이지를 읽어요.</div>
+<div class="row"><input id="amurl" type="text" style="flex:1;min-width:200px" placeholder="플레이리스트 링크 (Apple Music · TIDAL · Spotify · YouTube Music)" autocomplete="off" spellcheck="false" autocapitalize="off"><button onclick="doAppleMusic()">플레이리스트 가져오기</button></div>
+<div class="hint">Apple Music(<code>music.apple.com/.../playlist/...</code>), TIDAL(<code>tidal.com/playlist/...</code>), Spotify(<code>open.spotify.com/playlist/...</code>), YouTube Music(<code>music.youtube.com/playlist?list=...</code>) 링크를 넣으면 곡 목록을 채우고 제목·수량(분)을 맞춰요. 공유 문구를 통째로 붙여넣어도 안에서 링크만 골라 읽어요. 공개 프록시 서버를 거쳐 페이지를 읽어요.</div>
 <div class="row"><button onclick="document.getElementById('data').click()">데이터 파일 불러오기 (여러 개 가능)</button>
 <button class="s" onclick="document.getElementById('img').click()">스크린샷 읽기</button><button class="s" onclick="document.getElementById('bk').click()">ArchiveTune 백업(.backup) 열기</button></div>
 <input id="bk" type="file" hidden onchange="doBackup(this.files[0]);this.value=''">
@@ -363,7 +363,7 @@ function png(){
    else{x.textAlign='left';var ind=l.k==='g'?20:0;x.fillText(tr(l.t,W-P*2-ind),P+ind,y)}}
   y+=hh});
  var a=document.createElement('a');a.download='music-receipt.png';a.href=c.toDataURL('image/png');a.click()}
-/* ---------- 플레이리스트 링크 (Apple Music · TIDAL) ---------- */
+/* ---------- 플레이리스트 링크 (Apple Music · TIDAL · Spotify · YouTube Music) ---------- */
 var AM_PROXIES=[
  {name:'r.jina.ai',type:'md',url:function(u){return 'https://r.jina.ai/'+u}},
  {name:'allorigins',type:'html',url:function(u){return 'https://api.allorigins.win/raw?url='+encodeURIComponent(u)}},
@@ -454,6 +454,60 @@ function tidalMd(src){
   if(seen[key])continue;seen[key]=1;
   out.tracks.push({title:ti,artist:artists.join(', '),duration:(parseInt(du[0],10)*60+parseInt(du[1],10))*1000})}
  return out}
+/* Spotify 플레이리스트 ID */
+function spotifyId(u){
+ var m=String(u||'').match(/open\.spotify\.com\/(?:intl-[a-zA-Z-]+\/)?(?:embed\/)?playlist\/([0-9a-zA-Z]{10,})/i);
+ return m?m[1]:''}
+/* YouTube Music / YouTube 플레이리스트 ID */
+function ytListId(u){
+ var s=String(u||'');
+ if(!/(?:music\.)?youtube\.com\//i.test(s))return '';
+ var m=s.match(/[?&]list=([0-9A-Za-z_-]{10,})/);
+ return m?m[1]:''}
+function spArtist(a){
+ a=String(a||'').trim();
+ if(/^E\s+\S/.test(a))a=a.replace(/^E\s+/,'');
+ return a.split(/\s*,\s*/).filter(function(x){return x}).join(', ')}
+/* Spotify embed 마크다운 → 곡 목록 */
+function spotifyMd(src){
+ var t=String(src||''),out={title:'',tracks:[]},seen={},cur=null,ls=t.split('\n');
+ var h=t.match(/^Title:\s*(.+?)\s+-\s+Spotify\s*$/m);if(h)out.title=h[1].trim();
+ function flush(){
+  if(!cur||!cur.title)return;
+  var k=cur.title.toLowerCase()+'||'+cur.artist.toLowerCase();
+  if(!seen[k]){seen[k]=1;out.tracks.push({title:cur.title,artist:cur.artist,duration:cur.duration})}
+  cur=null}
+ for(var i=0;i<ls.length;i++){
+  var s=ls[i].trim();if(!s)continue;
+  var m=null;
+  if((m=/^(?:\d+\.\s*)?#{3}(?!#)\s*(.+)$/.exec(s))){flush();cur={title:m[1].trim(),artist:'',duration:0};continue}
+  if((m=/^#{4,}\s*(.+)$/.exec(s))){if(cur&&!cur.artist)cur.artist=spArtist(m[1]);continue}
+  if((m=/^(\d{1,2}):([0-5]\d)$/.exec(s))){if(cur&&!cur.duration){cur.duration=(parseInt(m[1],10)*60+parseInt(m[2],10))*1000;flush()}continue}}
+ flush();
+ return out}
+/* YouTube Music 플레이리스트 마크다운 → 곡 목록 */
+function ytmMd(src){
+ var t=String(src||''),out={title:'',tracks:[]},seen={},ls=t.split('\n'),i;
+ var h=t.match(/^Title:\s*(.+)$/m);if(h)out.title=h[1].trim();
+ var st=0,en=ls.length;
+ for(i=0;i<ls.length;i++){if(ls[i].trim()==='Sort'){st=i+1;break}}
+ for(i=st;i<ls.length;i++){if(/^related playlist/i.test(ls[i].trim())){en=i;break}}
+ var buf=[];
+ for(i=st;i<en;i++){
+  var s=ls[i].trim();
+  var d=/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(s);
+  if(d){
+   var b=buf.filter(function(x){return x});buf=[];
+   if(!b.length)continue;
+   var title=b[0],mid=b.slice(1),artist='';
+   if(mid.length){artist=mid[0];var k=1;
+    while(k+1<mid.length&&/^[&,]$/.test(mid[k])){artist+=(mid[k]==='&'?' & ':', ')+mid[k+1];k+=2}}
+   var dur=d[3]?((parseInt(d[1],10)*3600)+(parseInt(d[2],10)*60)+parseInt(d[3],10))*1000:((parseInt(d[1],10)*60)+parseInt(d[2],10))*1000;
+   var key=title.toLowerCase()+'||'+artist.toLowerCase();
+   if(title&&!seen[key]){seen[key]=1;out.tracks.push({title:title,artist:artist,duration:dur})}
+   continue}
+  buf.push(s)}
+ return out}
 function amPlaylistUrl(raw){
  var s=String(raw||'').trim();if(!s)return null;
  if(!/^https?:\/\//i.test(s))s='https://'+s;
@@ -467,9 +521,11 @@ function amSlugTitle(u){
 var amBusy=false;
 async function doAppleMusic(){
  if(amBusy)return;
- var raw=$('amurl').value,link=plUrl(raw),tid=tidalUUID(link),u=amPlaylistUrl(link);
+ var raw=$('amurl').value,link=plUrl(raw),tid=tidalUUID(link),sp=spotifyId(link),yl=ytListId(link),u=amPlaylistUrl(link);
  if(tid){amBusy=true;try{await doTidal(tid)}finally{amBusy=false}return}
- if(!u){log('Apple Music 또는 TIDAL 플레이리스트 링크를 넣어 주세요.\n예: https://music.apple.com/kr/playlist/이름/pl.u-xxxx\n예: https://tidal.com/playlist/1a2b3c4d-....');return}
+ if(sp){amBusy=true;try{await doSpotify(sp)}finally{amBusy=false}return}
+ if(yl&&(!u||!/music\.apple\.com/i.test(u))){amBusy=true;try{await doYouTube(yl)}finally{amBusy=false}return}
+ if(!u){log('Apple Music · TIDAL · Spotify · YouTube Music 플레이리스트 링크를 넣어 주세요.\n예: https://music.apple.com/kr/playlist/이름/pl.u-xxxx\n예: https://tidal.com/playlist/1a2b3c4d-....\n예: https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M\n예: https://music.youtube.com/playlist?list=PLxxxx');return}
  amBusy=true;var errs=[];
  try{
   for(var i=0;i<AM_PROXIES.length;i++){
@@ -501,15 +557,7 @@ async function doAppleMusic(){
   log('Apple Music 목록을 가져오지 못했어요.\n'+errs.join('\n')+'\n잠시 뒤 다시 해 보거나, 직접 붙여넣기로도 만들 수 있어요.');
  }finally{amBusy=false}}
 var tdBusy=false;
-async function doTidal(uuid){
- var url=tidalEmbedUrl(uuid);
- log('TIDAL 목록 가져오는 중... (r.jina.ai)');
- var txt=null,err='';
- try{txt=await amGet(url,40000)}catch(e){err=(e&&e.message)||'요청 실패'}
- var got=null;
- if(txt){try{got=tidalMd(txt)}catch(e){err=err||'해석 실패'}}
- if(!got||!got.tracks.length){
-  log('TIDAL 목록을 가져오지 못했어요.'+(err?'\n'+err:'')+(got&&got.title?('\n플레이리스트: '+got.title):'')+'\n링크가 공개 플레이리스트인지 확인하거나, 직접 붙여넣기로도 만들 수 있어요.');return}
+function plApply(src,path,got){
  var ttl=String(got.title||'').trim(),added=0,dup=0,total=0;
  got.tracks.forEach(function(t){
   var q=t.duration>0?Math.max(1,Math.round(t.duration/60000)):1;total+=q;
@@ -521,10 +569,34 @@ async function doTidal(uuid){
  if(items.length>10)$('top').value='0';
  $('unit').value='분';
  renderTable();chg();
- var msg='TIDAL에서 '+added+'곡을 가져왔어요.'+(dup?' (이미 있던 '+dup+'곡은 건너뜀)':'');
+ var msg=src+'에서 '+added+'곡을 가져왔어요.'+(dup?' (이미 있던 '+dup+'곡은 건너뜀)':'');
  msg+='\n플레이리스트: '+(ttl||'(제목 없음)')+' · 전체 '+got.tracks.length+'곡 · 총 '+total+'분';
- msg+='\n(경로: r.jina.ai)';
+ msg+='\n(경로: '+path+')';
  log(msg)}
+async function plTxt(name,url){
+ log(name+' 목록 가져오는 중... (r.jina.ai)');
+ try{return await amGet(url,45000)}catch(e){
+  log(name+' 목록을 가져오지 못했어요.\n'+((e&&e.message)||'요청 실패')+'\n잠시 뒤 다시 해 보거나, 직접 붙여넣기로도 만들 수 있어요.');return null}}
+function plFail(name,got){
+ log(name+' 목록에서 곡을 찾지 못했어요.'+(got&&got.title?('\n플레이리스트: '+got.title):'')+'\n링크가 공개 플레이리스트인지 확인하거나, 직접 붙여넣기로도 만들 수 있어요.')}
+async function doTidal(uuid){
+ var txt=await plTxt('TIDAL','https://r.jina.ai/https://embed.tidal.com/playlists/'+uuid);
+ if(!txt)return;
+ var got=null;try{got=tidalMd(txt)}catch(e){}
+ if(!got||!got.tracks.length){plFail('TIDAL',got);return}
+ plApply('TIDAL','r.jina.ai',got)}
+async function doSpotify(id){
+ var txt=await plTxt('Spotify','https://r.jina.ai/https://open.spotify.com/embed/playlist/'+id);
+ if(!txt)return;
+ var got=null;try{got=spotifyMd(txt)}catch(e){}
+ if(!got||!got.tracks.length){plFail('Spotify',got);return}
+ plApply('Spotify','r.jina.ai',got)}
+async function doYouTube(id){
+ var txt=await plTxt('YouTube Music','https://r.jina.ai/https://music.youtube.com/playlist?list='+id);
+ if(!txt)return;
+ var got=null;try{got=ytmMd(txt)}catch(e){}
+ if(!got||!got.tracks.length){plFail('YouTube Music',got);return}
+ plApply('YouTube Music','r.jina.ai',got)}
 
 load();try{var gk=localStorage.getItem(GKEY);if(gk!=null&&$('gkey'))$('gkey').value=gk}catch(e){}
 if($('gkey'))$('gkey').addEventListener('input',function(){try{localStorage.setItem(GKEY,this.value)}catch(e){}});
