@@ -27,6 +27,8 @@ td.q input{width:64px;text-align:right}td.n{width:24px;color:#888}
 <h2>🧾 음악 영수증 메이커</h2>
 
 <section><h3>1. 목록 가져오기</h3>
+<div class="row"><input id="amurl" type="url" style="flex:1;min-width:200px" placeholder="https://music.apple.com/.../playlist/..." autocomplete="off" spellcheck="false" autocapitalize="off"><button onclick="doAppleMusic()">플레이리스트 가져오기</button></div>
+<div class="hint">Apple Music 플레이리스트 링크를 넣으면 곡 목록을 채우고 제목·수량(분)을 맞춰요. 공개 프록시 서버를 거쳐 페이지를 읽어요.</div>
 <div class="row"><button onclick="document.getElementById('data').click()">데이터 파일 불러오기 (여러 개 가능)</button>
 <button class="s" onclick="document.getElementById('img').click()">스크린샷 읽기</button><button class="s" onclick="document.getElementById('bk').click()">ArchiveTune 백업(.backup) 열기</button></div>
 <input id="bk" type="file" hidden onchange="doBackup(this.files[0]);this.value=''">
@@ -361,6 +363,108 @@ function png(){
    else{x.textAlign='left';var ind=l.k==='g'?20:0;x.fillText(tr(l.t,W-P*2-ind),P+ind,y)}}
   y+=hh});
  var a=document.createElement('a');a.download='music-receipt.png';a.href=c.toDataURL('image/png');a.click()}
+/* ---------- Apple Music 플레이리스트 링크 ---------- */
+var AM_PROXIES=[
+ {name:'allorigins',type:'html',url:function(u){return 'https://api.allorigins.win/raw?url='+encodeURIComponent(u)}},
+ {name:'r.jina.ai',type:'md',url:function(u){return 'https://r.jina.ai/'+u}},
+ {name:'codetabs',type:'html',url:function(u){return 'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)}}
+];
+function amGet(url,ms){
+ return new Promise(function(res,rej){
+  if(typeof fetch!=='function'){rej(new Error('이 브라우저에서는 링크를 읽을 수 없어요'));return}
+  var ctl=typeof AbortController!=='undefined'?new AbortController():null;
+  var tm=ctl?setTimeout(function(){try{ctl.abort()}catch(e){}},ms||30000):null;
+  fetch(url,{signal:ctl?ctl.signal:null}).then(function(r){
+   if(!r.ok)throw new Error('HTTP '+r.status);
+   return r.text()}).then(function(t){if(tm)clearTimeout(tm);res(t)}).catch(function(e){
+   if(tm)clearTimeout(tm);
+   rej(new Error(e&&e.name==='AbortError'?'시간 초과':((e&&e.message)||'요청 실패')))})})}
+function amTitle(obj){
+ var t='';
+ (function w(o){
+  if(t||!o||typeof o!=='object')return;
+  if(typeof o.headerTitle==='string'&&o.headerTitle.trim()){t=o.headerTitle.trim();return}
+  if(Array.isArray(o)){for(var i=0;i<o.length;i++){w(o[i]);if(t)return}return}
+  for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k)){w(o[k]);if(t)return}}
+ })(obj);
+ return t}
+function amJson(src){
+ var m=String(src||'').match(/<script[^>]*id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/);
+ if(!m)return null;
+ var d=null;try{d=JSON.parse(m[1])}catch(e){return null}
+ var tr=[],seen={};
+ (function w(o){
+  if(!o||typeof o!=='object')return;
+  if(Array.isArray(o)){for(var i=0;i<o.length;i++)w(o[i]);return}
+  var cd=o.contentDescriptor;
+  if(typeof o.title==='string'&&typeof o.artistName==='string'&&(typeof o.duration==='number'||(cd&&cd.kind==='song'))){
+   var key=(cd&&cd.identifiers&&cd.identifiers.storeAdamID)||(o.title+'||'+o.artistName);
+   if(!seen[key]){seen[key]=1;tr.push({title:o.title.trim(),artist:o.artistName.trim(),duration:typeof o.duration==='number'?o.duration:0})}}
+  for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k))w(o[k])}
+ })(d);
+ var t=amTitle(d);if(!t){var og=String(src).match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i);if(og)t=og[1].replace(/\s*[-–]\s*Apple\s*Music\s*$/i,'').trim()}
+ return {title:t,tracks:tr}}
+function amMd(src){
+ var t=String(src||''),out={title:'',tracks:[]},seen={};
+ var h=t.match(/^\s*#\s+(.+)$/m);if(h)out.title=h[1].trim();
+ var re=/\[([^\]\n]{1,200})\]\((https?:\/\/music\.apple\.com\/[a-zA-Z-]{2,5}\/song\/[^)\s]+)\)/g,ms=[],m;
+ while((m=re.exec(t))!==null)ms.push({start:m.index,end:re.lastIndex,title:m[1].trim()});
+ for(var i=0;i<ms.length;i++){
+  var seg=t.slice(ms[i].end,i+1<ms.length?ms[i+1].start:Math.min(t.length,ms[i].end+2500));
+  var a=seg.match(/\[([^\]\n]{1,200})\]\((https?:\/\/music\.apple\.com\/[a-zA-Z-]{2,5}\/artist\/[^)\s]+)\)/);
+  var du=seg.match(/(?:^|\s)(\d{1,2}):([0-5]\d)(?:\s|$)/);
+  var title=ms[i].title,artist=a?a[1].trim():'';
+  if(!title)continue;
+  var key=title.toLowerCase()+'||'+artist.toLowerCase();
+  if(seen[key])continue;seen[key]=1;
+  out.tracks.push({title:title,artist:artist,duration:du?(parseInt(du[1],10)*60+parseInt(du[2],10))*1000:0})}
+ return out}
+function amPlaylistUrl(raw){
+ var s=String(raw||'').trim();if(!s)return null;
+ if(!/^https?:\/\//i.test(s))s='https://'+s;
+ if(!/music\.apple\.com\//i.test(s)||!/\/playlist\//i.test(s))return null;
+ return s}
+function amSlugTitle(u){
+ try{var p=new URL(u).pathname.split('/'),i=p.indexOf('playlist');
+  var slug=i>=0&&p[i+1]?p[i+1]:'';
+  var t=decodeURIComponent(slug).replace(/-/g,' ').trim();
+  return (/^pl\./i.test(t)||!t)?'':t}catch(e){return ''}}
+var amBusy=false;
+async function doAppleMusic(){
+ if(amBusy)return;
+ var u=amPlaylistUrl($('amurl').value);
+ if(!u){log('Apple Music 플레이리스트 링크를 넣어 주세요.\n예: https://music.apple.com/kr/playlist/이름/pl.u-xxxx');return}
+ amBusy=true;var errs=[];
+ try{
+  for(var i=0;i<AM_PROXIES.length;i++){
+   var p=AM_PROXIES[i];
+   log('Apple Music 목록 가져오는 중... ('+(i+1)+'/'+AM_PROXIES.length+', '+p.name+')');
+   var txt=null;
+   try{txt=await amGet(p.url(u),30000)}catch(e){errs.push(p.name+': '+e.message);continue}
+   var got=null;
+   try{
+    if(p.type==='md')got=amMd(txt);
+    else{got=amJson(txt);if(!got||!got.tracks.length){var md=amMd(txt);if(md.tracks.length)got=md;else got=null}}
+   }catch(e){errs.push(p.name+': '+(e.message||'해석 실패'));continue}
+   if(!got||!got.tracks.length){errs.push(p.name+': 곡 목록을 못 찾았어요');continue}
+   var ttl=String(got.title||'').trim()||amSlugTitle(u),added=0,dup=0,total=0;
+   got.tracks.forEach(function(t){
+    var q=t.duration>0?Math.max(1,Math.round(t.duration/60000)):1;total+=q;
+    var k=normSong(t.title,t.artist),found=false;
+    for(var j=0;j<items.length;j++){if(items[j]&&items[j].title&&normSong(items[j].title,items[j].artist)===k){found=true;break}}
+    if(found){dup++;return}
+    items.push({title:t.title,artist:t.artist||'',q:q});added++});
+   if(ttl)$('ttl').value=ttl;
+   if(items.length>10)$('top').value='0';
+   $('unit').value='분';
+   renderTable();chg();
+   var msg='Apple Music에서 '+added+'곡을 가져왔어요.'+(dup?' (이미 있던 '+dup+'곡은 건너뜀)':'');
+   msg+='\n플레이리스트: '+(ttl||'(제목 없음)')+' · 전체 '+got.tracks.length+'곡 · 총 '+total+'분';
+   msg+='\n(경로: '+p.name+')';
+   log(msg);amBusy=false;return}
+  log('Apple Music 목록을 가져오지 못했어요.\n'+errs.join('\n')+'\n잠시 뒤 다시 해 보거나, 직접 붙여넣기로도 만들 수 있어요.');
+ }finally{amBusy=false}}
+
 load();try{var gk=localStorage.getItem(GKEY);if(gk!=null&&$('gkey'))$('gkey').value=gk}catch(e){}
 if($('gkey'))$('gkey').addEventListener('input',function(){try{localStorage.setItem(GKEY,this.value)}catch(e){}});
 if(!$('nm').value)$('nm').value='Chung';if(!$('ttl').value)$('ttl').value='MY MUSIC';
