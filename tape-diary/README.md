@@ -18,6 +18,6 @@
 - 패키지 · 버전: `com.tape.diary` · 0.1.0
 - 지원 기기: Android 7.0 (API 24) 이상
 - `tape-diary-fixed.apk` 크기: 5,504,635 bytes
-- SHA-256: `fa6d7253848b25531a7f083770ca26209ffea66149d351724e76bf40ce79cf99`
+- SHA-256: `cacd7c1cd1fd33fcf0e7df2ab0ecc504c0a50b4e75b4f5a974d94d463c39238f`
 
 설치 전 확인 사항과 사용 방법은 [tape-diary-guide.pdf](tape-diary-guide.pdf) 또는 [tape-diary-guide.md](tape-diary-guide.md)를 참고하세요.
